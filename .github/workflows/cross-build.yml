@@ -16,11 +16,26 @@ jobs:
           sudo apt-get install -y repo crossbuild-essential-arm64 python3-pip
           pip3 install absl-py urlfetch
 
-      - name: Free disk space
+      - name: Free disk space (aggressive)
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
-            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          sudo docker image prune -af || true
+          set -x
+          df -h /
+          sudo systemctl stop docker || true
+          sudo rm -rf /opt/hostedtoolcache /usr/local/lib/android \
+            /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup \
+            /opt/az /usr/lib/google-cloud-sdk /usr/local/share/boost \
+            /usr/share/miniconda /usr/local/share/chromium \
+            /opt/microsoft /opt/google /usr/lib/jvm \
+            /usr/share/gradle-* /usr/share/maven /usr/share/mysql \
+            /usr/share/postgresql* /usr/share/php /usr/share/rust \
+            /etc/mysql /etc/postgresql /etc/php /etc/skopeo \
+            /usr/local/lib/node_modules /usr/local/.ghcup
+          sudo docker image prune -af 2>/dev/null || true
+          sudo docker container prune -f 2>/dev/null || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* \
+            /home/runner/.cache /home/runner/work/_temp 2>/dev/null || true
+          df -h /
 
       - name: Sync AOSP emulator source
         run: |
@@ -29,13 +44,35 @@ jobs:
           mkdir emu && cd emu
           repo init -u https://android.googlesource.com/platform/manifest \
             -b emu-master-dev --depth=1
-          repo sync -qcj $(nproc)
+          repo sync -qcj --fail-fast $(nproc)
+          df -h /
+
+      - name: Prune prebuilts not needed for linux-aarch64 cross build
+        run: |
+          cd emu
+          rm -rf \
+            prebuilts/bazel/linux-x86_64 \
+            prebuilts/bazel/windows-x86_64 \
+            prebuilts/bazel/darwin-x86_64 \
+            prebuilts/studio/jdk \
+            prebuilts/android-emulator-build/system-images \
+            prebuilts/clang/host/windows-x86 \
+            prebuilts/clang/host/darwin-x86 \
+            prebuilts/cmake/windows-x86 \
+            prebuilts/cmake/darwin-x86 \
+            prebuilts/ninja/darwin-x86 \
+            prebuilts/python/windows-x86 \
+            prebuilts/python/darwin-x86 \
+            prebuilts/gcc/darwin-x86 \
+            prebuilts/gcc/windows-x86
+          df -h /
 
       - name: Cross-compile for linux-aarch64
         working-directory: emu/external/qemu
         run: |
           python3 android/build/python/cmake.py --noqtwebengine \
             --noshowprefixforinfo --target linux_aarch64
+          df -h /
 
       - name: Package
         run: |
