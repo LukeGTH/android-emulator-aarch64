@@ -13,8 +13,12 @@ jobs:
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y repo crossbuild-essential-arm64 \
-            libc++-dev-arm64-cross libc++abi-dev-arm64-cross python3-pip
+          sudo apt-get install -y repo crossbuild-essential-arm64 python3-pip
+          # cross libc++ (needed by -lc++ at link time); versioned pkg names
+          for p in libc++abi-14-dev-arm64-cross libc++abi-13-dev-arm64-cross \
+                   libc++abi-15-dev-arm64-cross libc++abi-12-dev-arm64-cross; do
+            if sudo apt-get install -y libc++-dev-arm64-cross "$p"; then break; fi
+          done
           pip3 install absl-py urlfetch
 
       - name: Free disk space (aggressive)
