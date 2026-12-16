@@ -1,0 +1,52 @@
+name: Cross-compile Android Emulator (linux-aarch64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y repo crossbuild-essential-arm64 python3-pip
+          pip3 install absl-py urlfetch
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af || true
+
+      - name: Sync AOSP emulator source
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "ci"
+          mkdir emu && cd emu
+          repo init -u https://android.googlesource.com/platform/manifest \
+            -b emu-master-dev --depth=1
+          repo sync -qcj $(nproc)
+
+      - name: Cross-compile for linux-aarch64
+        working-directory: emu/external/qemu
+        run: |
+          python3 android/build/python/cmake.py --noqtwebengine \
+            --noshowprefixforinfo --target linux_aarch64
+
+      - name: Package
+        run: |
+          cd emu/external/qemu/objs
+          tar czf "${GITHUB_WORKSPACE}/emulator-linux-aarch64.tar.gz" \
+            emulator lib64 $(find . -maxdepth 1 -name 'qemu-system-*')
+          sha256sum "${GITHUB_WORKSPACE}/emulator-linux-aarch64.tar.gz"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-linux-aarch64
+          path: emulator-linux-aarch64.tar.gz
+          if-no-files-found: error
