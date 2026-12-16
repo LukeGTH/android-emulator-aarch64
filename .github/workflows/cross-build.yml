@@ -13,7 +13,8 @@ jobs:
       - name: Install deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y repo crossbuild-essential-arm64 python3-pip
+          sudo apt-get install -y repo crossbuild-essential-arm64 \
+            libc++-dev-arm64-cross libc++abi-dev-arm64-cross python3-pip
           pip3 install absl-py urlfetch
 
       - name: Free disk space (aggressive)
@@ -65,6 +66,11 @@ jobs:
             prebuilts/python/darwin-x86 \
             prebuilts/gcc/darwin-x86 \
             prebuilts/gcc/windows-x86
+          df -h /
+
+      - name: Patch sources for gcc cross build (missing std includes)
+        run: |
+          python3 scripts/patch_gcc_includes.py emu
           df -h /
 
       - name: Cross-compile for linux-aarch64
