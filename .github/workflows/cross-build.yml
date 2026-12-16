@@ -44,7 +44,7 @@ jobs:
           mkdir emu && cd emu
           repo init -u https://android.googlesource.com/platform/manifest \
             -b emu-master-dev --depth=1
-          repo sync -qcj --fail-fast $(nproc)
+          repo sync -qcj"$(nproc)" --fail-fast
           df -h /
 
       - name: Prune prebuilts not needed for linux-aarch64 cross build
