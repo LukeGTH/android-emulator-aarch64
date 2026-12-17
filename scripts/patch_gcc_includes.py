@@ -42,8 +42,10 @@ SYMBOL_MAP = [
     (r"\bstd::(ofstream|ifstream|fstream)\b", "fstream"),
     (r"\bstd::vector\b", "vector"),
     (r"\bstd::(deque|queue|stack|priority_queue|array)\b", "deque"),
-    (r"\bstd::(map|multimap|unordered_map|unordered_multimap)\b", "map"),
-    (r"\bstd::(set|multiset|unordered_set|unordered_multiset)\b", "set"),
+    (r"\bstd::(map|multimap)\b", "map"),
+    (r"\bstd::(unordered_map|unordered_multimap)\b", "unordered_map"),
+    (r"\bstd::(set|multiset)\b", "set"),
+    (r"\bstd::(unordered_set|unordered_multiset)\b", "unordered_set"),
     (r"\bstd::(pair|make_pair|swap|exchange)\b", "utility"),
     (r"\bstd::(mutex|lock_guard|unique_lock|scoped_lock|once_flag|call_once"
      r"|recursive_mutex|defer_lock)\b", "mutex"),
@@ -86,10 +88,30 @@ SKIP_DIRS = {".git", "objs", ".repo", "prebuilts", "boringssl", "curl",
 
 
 def insert_include(text: str, header: str) -> str:
+    """Insert after the FIRST contiguous include block.
+
+    Never after the *last* include: AOSP sources use the X-macro pattern
+    where the same header is included several times mid-file (e.g.
+    FeatureControlDefHost.h inside lambdas); inserting there corrupts the
+    TU. The first include block is always at file top, before any macro.
+    """
     lines = text.split("\n")
-    idx = [i for i, l in enumerate(lines[:500]) if INC_LINE_RE.match(l)]
-    if idx:
-        at = idx[-1] + 1
+    limit = min(len(lines), 500)
+    first_inc = None
+    last_inc = None
+    for i in range(limit):
+        stripped = lines[i].strip()
+        if INC_LINE_RE.match(lines[i]):
+            if first_inc is None:
+                first_inc = i
+            last_inc = i
+        elif first_inc is not None:
+            # keep the run open across blanks and comments only
+            if stripped == "" or stripped.startswith("//"):
+                continue
+            break  # first include block ended
+    if last_inc is not None:
+        at = last_inc + 1
     else:
         at = 0
         if lines and lines[0].startswith("#!"):
