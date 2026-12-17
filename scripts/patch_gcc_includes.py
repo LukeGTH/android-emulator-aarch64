@@ -8,8 +8,14 @@ includes are missing and the build fails with errors like
 "'sleep_for' is not a member of 'std::this_thread'".
 
 This script scans C++ sources and adds any missing standard <header>
-includes for std:: symbols the file uses. Idempotent: files already
-containing the include are left untouched.
+includes for std:: symbols the file uses. Idempotent.
+
+Safety rules:
+- Only .cpp/.cc/.cxx/.c++ files are patched unconditionally.
+- Headers (.h/.hh/.hpp/.hxx/.inl) are only patched when they are clearly
+  C++ (contain namespace/class/template markers); pure C headers from
+  vendored projects (boringssl, curl, ...) are never touched.
+- Never inserts into files under SKIP_DIRS.
 """
 
 import re
@@ -30,7 +36,8 @@ SYMBOL_MAP = [
     (r"\bstd::(unique_ptr|shared_ptr|weak_ptr|make_unique|make_shared"
      r"|enable_shared_from_this|dynamic_pointer_cast)\b", "memory"),
     (r"\bstd::(function|bind|placeholders|ref|cref|mem_fn)\b", "functional"),
-    (r"\bstd::(string|wstring|u16string|u32string|to_string|string_view)\b", "string"),
+    (r"\bstd::(string|wstring|u16string|u32string|to_string)\b", "string"),
+    (r"\bstd::string_view\b", "string_view"),
     (r"\bstd::(ostringstream|istringstream|stringstream)\b", "sstream"),
     (r"\bstd::(ofstream|ifstream|fstream)\b", "fstream"),
     (r"\bstd::vector\b", "vector"),
@@ -47,8 +54,9 @@ SYMBOL_MAP = [
     (r"\bstd::(runtime_error|logic_error|out_of_range|invalid_argument"
      r"|domain_error|length_error|overflow_error)\b", "stdexcept"),
     (r"\bstd::(uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t"
-     r"|int64_t|intptr_t|uintptr_t|size_t)\b", "cstdint"),
-    (r"\bPRI[u dxX](64|32|16|8)\b", "cinttypes"),
+     r"|int64_t|intptr_t|uintptr_t)\b", "cstdint"),
+    (r"\bstd::size_t\b", "cstddef"),
+    (r"\bPRI[udxX](64|32|16|8)\b", "cinttypes"),
     (r"\bstd::(strlen|strcpy|strncpy|strcmp|strncmp|strcat|strstr|strerror)\b", "cstring"),
     (r"\bstd::(memcpy|memset|memmove|memcmp)\b", "cstring"),
     (r"\bstd::(printf|fprintf|sprintf|snprintf|fopen|fclose|fread|fwrite"
@@ -57,33 +65,36 @@ SYMBOL_MAP = [
     (r"\bstd::filesystem\b", "filesystem"),
     (r"\bstd::(regex|smatch|cmatch|regex_match|regex_search|regex_replace)\b", "regex"),
     (r"\bstd::(list|forward_list)\b", "list"),
-    (r"\bstd::(bitset|optional|variant|any|tuple|get<)\b", "optional"),
+    (r"\bstd::optional\b", "optional"),
+    (r"\bstd::variant\b", "variant"),
+    (r"\bstd::any\b", "any"),
+    (r"\bstd::bitset\b", "bitset"),
+    (r"\bstd::(tuple|get<)", "tuple"),
     (r"\bstd::(is_same|is_integral|enable_if|conditional|decay|remove_cv"
      r"|remove_reference|is_base_of)\b", "type_traits"),
 ]
 
+CPP_EXTS_UNCONDITIONAL = {".cpp", ".cc", ".cxx", ".c++"}
+CPP_EXTS_HEADERS = {".h", ".hh", ".hpp", ".hxx", ".inl"}
+# C++ marker required before patching a header
+CPP_MARKER_RE = re.compile(r"^\s*(namespace\s+\w|class\s+\w+|template\s*<)", re.M)
 INCLUDE_RE_T = r"#\s*include\s*<%s>"
+INC_LINE_RE = re.compile(r"\s*#\s*include")
 
-# extensions considered C++; directories never touched
-CPP_EXTS = {".cpp", ".cc", ".cxx", ".c++", ".h", ".hh", ".hpp", ".hxx", ".inl"}
-SKIP_DIRS = {".git", "objs", ".repo", "prebuilts"}
+SKIP_DIRS = {".git", "objs", ".repo", "prebuilts", "boringssl", "curl",
+             "sqlite", "openssl"}
 
 
 def insert_include(text: str, header: str) -> str:
     lines = text.split("\n")
-    inc_re = re.compile(r"\s*#\s*include")
-    idx = [i for i, l in enumerate(lines[:500]) if inc_re.match(l)]
+    idx = [i for i, l in enumerate(lines[:500]) if INC_LINE_RE.match(l)]
     if idx:
         at = idx[-1] + 1
     else:
-        # no includes: place after leading shebang/#pragma once/comment block
         at = 0
         if lines and lines[0].startswith("#!"):
             at = 1
-        while at < len(lines) and (
-            lines[at].startswith("#pragma once")
-            or (at == 0 and lines[at].startswith("#!"))
-        ):
+        while at < len(lines) and lines[at].startswith("#pragma once"):
             at += 1
     lines.insert(at, "#include <%s>" % header)
     return "\n".join(lines)
@@ -97,7 +108,12 @@ def main(root: str) -> None:
     total_files = 0
     total_edits = 0
     for path in root.rglob("*"):
-        if path.suffix not in CPP_EXTS:
+        ext = path.suffix
+        if ext in CPP_EXTS_UNCONDITIONAL:
+            unconditional = True
+        elif ext in CPP_EXTS_HEADERS:
+            unconditional = False
+        else:
             continue
         if any(part in SKIP_DIRS for part in path.parts):
             continue
@@ -105,6 +121,8 @@ def main(root: str) -> None:
             text = path.read_text(encoding="utf-8", errors="surrogateescape")
         except OSError:
             continue
+        if not unconditional and not CPP_MARKER_RE.search(text):
+            continue  # pure C header, leave alone
         missing = []
         for pattern, header in SYMBOL_MAP:
             if re.search(INCLUDE_RE_T % re.escape(header), text):
